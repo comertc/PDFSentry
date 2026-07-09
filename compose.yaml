@@ -1,0 +1,192 @@
+name: pdfsentry
+
+x-service-security: &service-security
+  security_opt:
+    - no-new-privileges:true
+  cap_drop:
+    - ALL
+  restart: unless-stopped
+
+x-backend-environment: &backend-environment
+  DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-pdfsentry}:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-pdfsentry}
+  JWT_SECRET: ${JWT_SECRET:?set JWT_SECRET}
+  JWT_EXPIRE_MINUTES: ${JWT_EXPIRE_MINUTES:-30}
+  CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:8080}
+  MAX_UPLOAD_BYTES: "15728640"
+  QUARANTINE_DIR: /data/quarantine
+  ANALYSIS_DIR: /data/analysis
+  CLAMAV_HOST: clamav
+  CLAMAV_PORT: "3310"
+  CLAMAV_TIMEOUT_SECONDS: "30"
+  ANALYSIS_TIMEOUT_SECONDS: "45"
+  MAX_JOB_ATTEMPTS: "3"
+  DEMO_PASSWORD: ${DEMO_PASSWORD:-}
+
+services:
+  postgres:
+    <<: *service-security
+    image: postgres:17-alpine
+    cap_add:
+      - CHOWN
+      - DAC_OVERRIDE
+      - FOWNER
+      - SETGID
+      - SETUID
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-pdfsentry}
+      POSTGRES_USER: ${POSTGRES_USER:-pdfsentry}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    networks: [backend]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+    mem_limit: 512m
+    cpus: 1.0
+    pids_limit: 200
+
+  clamav:
+    <<: *service-security
+    image: clamav/clamav-debian:1.5.3
+    cap_add:
+      - CHOWN
+      - DAC_OVERRIDE
+      - FOWNER
+      - SETGID
+      - SETUID
+    volumes:
+      - clamav_data:/var/lib/clamav
+    networks: [backend]
+    healthcheck:
+      test: ["CMD", "clamdscan", "--ping", "1"]
+      interval: 15s
+      timeout: 10s
+      start_period: 90s
+      retries: 12
+    mem_limit: 1536m
+    cpus: 1.5
+    pids_limit: 250
+
+  migrate:
+    <<: *service-security
+    build:
+      context: ./backend
+    command: ["alembic", "upgrade", "head"]
+    environment: *backend-environment
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks: [backend]
+    restart: "no"
+    read_only: true
+    tmpfs:
+      - /tmp:size=32m,noexec,nosuid,nodev
+    mem_limit: 256m
+    cpus: 0.5
+    pids_limit: 80
+
+  api:
+    <<: *service-security
+    build:
+      context: ./backend
+    environment: *backend-environment
+    volumes:
+      - quarantine_data:/data/quarantine
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      clamav:
+        condition: service_healthy
+    networks: [backend]
+    read_only: true
+    tmpfs:
+      - /tmp:size=64m,noexec,nosuid,nodev
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "python",
+          "-c",
+          "import urllib.request; urllib.request.urlopen('http://localhost:8000/api/health', timeout=2)",
+        ]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    mem_limit: 512m
+    cpus: 1.0
+    pids_limit: 150
+
+  worker:
+    <<: *service-security
+    build:
+      context: ./backend
+    command: ["python", "-m", "app.worker"]
+    environment: *backend-environment
+    volumes:
+      - quarantine_data:/data/quarantine
+      - analysis_data:/data/analysis
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      clamav:
+        condition: service_healthy
+    networks: [backend]
+    read_only: true
+    tmpfs:
+      - /tmp:size=128m,noexec,nosuid,nodev
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "python",
+          "-c",
+          "import os,time; p='/data/analysis/.worker-heartbeat'; assert time.time()-os.path.getmtime(p)<30",
+        ]
+      interval: 15s
+      timeout: 5s
+      start_period: 20s
+      retries: 4
+    mem_limit: 768m
+    cpus: 1.5
+    pids_limit: 150
+
+  frontend:
+    <<: *service-security
+    build:
+      context: ./frontend
+      args:
+        VITE_API_URL: /api
+    depends_on:
+      api:
+        condition: service_healthy
+    ports:
+      - "8080:8080"
+    networks: [edge, backend]
+    read_only: true
+    tmpfs:
+      - /tmp:size=16m,noexec,nosuid,nodev
+      - /var/cache/nginx:size=16m,nosuid,nodev
+      - /var/run:size=1m,nosuid,nodev
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8080/"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    mem_limit: 128m
+    cpus: 0.5
+    pids_limit: 80
+
+volumes:
+  postgres_data:
+  clamav_data:
+  quarantine_data:
+  analysis_data:
+  released_data:
+
+networks:
+  edge:
+  backend:
+    internal: true
