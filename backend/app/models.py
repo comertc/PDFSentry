@@ -1,6 +1,6 @@
-import enum
 import uuid
 from datetime import datetime
+from enum import StrEnum
 
 from sqlalchemy import (
     BigInteger,
@@ -20,7 +20,7 @@ from sqlalchemy.orm import Mapped, mapped_column, relationship
 from app.database import Base
 
 
-class UploadStatus(str, enum.Enum):
+class UploadStatus(StrEnum):
     UPLOADED = "UPLOADED"
     VALIDATING = "VALIDATING"
     SCANNING = "SCANNING"
@@ -32,7 +32,7 @@ class UploadStatus(str, enum.Enum):
     DELETED = "DELETED"
 
 
-class ScanStatus(str, enum.Enum):
+class ScanStatus(StrEnum):
     PENDING = "PENDING"
     CLEAN = "CLEAN"
     INFECTED = "INFECTED"
@@ -41,14 +41,14 @@ class ScanStatus(str, enum.Enum):
     UNAVAILABLE = "UNAVAILABLE"
 
 
-class Severity(str, enum.Enum):
+class Severity(StrEnum):
     LOW = "LOW"
     MEDIUM = "MEDIUM"
     HIGH = "HIGH"
     CRITICAL = "CRITICAL"
 
 
-class JobStatus(str, enum.Enum):
+class JobStatus(StrEnum):
     PENDING = "PENDING"
     RUNNING = "RUNNING"
     COMPLETED = "COMPLETED"
@@ -97,7 +97,9 @@ class PdfUpload(Base):
     duplicate_of_id: Mapped[uuid.UUID | None] = mapped_column(
         ForeignKey("pdf_uploads.id", ondelete="SET NULL")
     )
-    uploaded_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    uploaded_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
     analysis_started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     analysis_completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     failure_reason: Mapped[str | None] = mapped_column(Text)
@@ -201,4 +203,3 @@ class AuditEvent(Base):
     )
 
     __table_args__ = (UniqueConstraint("id", "created_at", name="uq_audit_id_created_at"),)
-
