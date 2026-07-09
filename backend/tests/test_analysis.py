@@ -1,9 +1,10 @@
+import subprocess
 from pathlib import Path
 
 import pikepdf
 import pytest
 
-from app.analysis import FindingData, analyze_pdf
+from app.analysis import FindingData, analyze_pdf, run_qpdf_check
 from app.models import ScanStatus, Severity, UploadStatus
 from app.risk import classify, severity_for
 
@@ -32,6 +33,16 @@ def codes(result) -> set[str]:
         (b"\n% /XFA\n", "PDF_XFA"),
         (b"\n% /SubmitForm\n", "PDF_SUBMIT_FORM"),
         (b"\nPK\x03\x04 synthetic\n", "PDF_TRAILING_SIGNATURE"),
+        (b"\n% /AA\n", "PDF_ADDITIONAL_ACTION"),
+        (b"\n% /ImportData\n", "PDF_IMPORT_DATA"),
+        (b"\n% /GoToR\n", "PDF_REMOTE_GOTO"),
+        (b"\n% /GoToE\n", "PDF_EMBEDDED_GOTO"),
+        (b"\n% /RichMedia\n", "PDF_RICH_MEDIA"),
+        (b"\n% /Movie\n", "PDF_MOVIE"),
+        (b"\n% /Sound\n", "PDF_SOUND"),
+        (b"\n% /Rendition\n", "PDF_RENDITION"),
+        (b"\n% /Filespec\n", "PDF_FILE_SPEC"),
+        (b"\n% /Collection\n", "PDF_COLLECTION"),
     ],
 )
 def test_static_markers_create_explainable_findings(tmp_path, monkeypatch, marker, rule):
@@ -47,6 +58,51 @@ def test_safe_pdf_has_no_high_finding(tmp_path, monkeypatch):
     monkeypatch.setattr("app.analysis.run_qpdf_check", lambda unused: [])
     result = analyze_pdf(path)
     assert not any(item.severity in {Severity.HIGH, Severity.CRITICAL} for item in result.findings)
+
+
+@pytest.mark.parametrize(
+    "scheme",
+    [b"javascript:", b"file://", b"data:", b"mailto:", b"\\\\"],
+)
+def test_suspicious_uri_schemes_are_reported(tmp_path, monkeypatch, scheme):
+    path = tmp_path / "uri.pdf"
+    make_pdf(path, b"\n% " + scheme + b" inert\n")
+    monkeypatch.setattr("app.analysis.run_qpdf_check", lambda unused: [])
+    assert "PDF_SUSPICIOUS_URI_SCHEME" in codes(analyze_pdf(path))
+
+
+def test_qpdf_timeout_becomes_a_high_finding(tmp_path, monkeypatch):
+    path = tmp_path / "safe.pdf"
+    make_pdf(path)
+
+    def timeout(*args, **kwargs):
+        raise subprocess.TimeoutExpired("qpdf", 1)
+
+    monkeypatch.setattr("app.analysis.subprocess.run", timeout)
+    findings = run_qpdf_check(path)
+    assert findings[0].rule_code == "QPDF_TIMEOUT"
+    assert findings[0].severity == Severity.HIGH
+
+
+def test_qpdf_unavailable_becomes_a_high_finding(tmp_path, monkeypatch):
+    path = tmp_path / "safe.pdf"
+    make_pdf(path)
+    monkeypatch.setattr(
+        "app.analysis.subprocess.run",
+        lambda *args, **kwargs: (_ for _ in ()).throw(OSError("missing")),
+    )
+    assert run_qpdf_check(path)[0].rule_code == "QPDF_UNAVAILABLE"
+
+
+def test_pikepdf_exception_is_safely_reported(tmp_path, monkeypatch):
+    path = tmp_path / "safe.pdf"
+    make_pdf(path)
+    monkeypatch.setattr("app.analysis.run_qpdf_check", lambda unused: [])
+    monkeypatch.setattr(
+        "app.analysis.pikepdf.open",
+        lambda *args, **kwargs: (_ for _ in ()).throw(pikepdf.PdfError("synthetic")),
+    )
+    assert "PIKEPDF_PARSE_ERROR" in codes(analyze_pdf(path))
 
 
 def test_risk_score_is_capped_and_severity_mapped():
