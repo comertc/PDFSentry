@@ -2,6 +2,7 @@
 .venv/
 __pycache__/
 *.py[cod]
+*.egg-info/
 .pytest_cache/
 .ruff_cache/
 .mypy_cache/
@@ -14,4 +15,3 @@ coverage/
 data/
 clamav-db/
 .DS_Store
-
