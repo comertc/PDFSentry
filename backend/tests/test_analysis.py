@@ -76,3 +76,31 @@ def test_infected_forces_quarantine():
         Severity.CRITICAL,
         UploadStatus.QUARANTINED,
     )
+
+
+def test_launch_with_embedded_file_forces_quarantine():
+    launch = FindingData(
+        "PDF_LAUNCH_ACTION",
+        "ACTIVE_CONTENT",
+        "Launch",
+        Severity.CRITICAL,
+        50,
+        "d",
+        "e",
+        "r",
+    )
+    embedded = FindingData(
+        "PDF_EMBEDDED_FILE",
+        "EMBEDDED_CONTENT",
+        "Embedded file",
+        Severity.HIGH,
+        20,
+        "d",
+        "e",
+        "r",
+    )
+    assert classify([launch, embedded], ScanStatus.CLEAN) == (
+        80,
+        Severity.CRITICAL,
+        UploadStatus.QUARANTINED,
+    )
