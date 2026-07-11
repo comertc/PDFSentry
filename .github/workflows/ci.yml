@@ -24,7 +24,7 @@ jobs:
       - run: ruff check .
       - run: ruff format --check .
       - run: pytest
-      - run: DATABASE_URL=sqlite+pysqlite:///migration-check.db alembic upgrade head
+      - run: DATABASE_URL=sqlite+pysqlite:///migration-check.db JWT_SECRET=ci-only-secret-with-at-least-32-characters alembic upgrade head
 
   frontend:
     runs-on: ubuntu-latest
@@ -59,4 +59,3 @@ jobs:
           context: frontend
           push: false
           tags: pdfsentry-frontend:ci
-

@@ -1,7 +1,16 @@
 import os
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from functools import lru_cache
 from pathlib import Path
+
+
+def _read_jwt_secret() -> str:
+    value = os.getenv("JWT_SECRET")
+    if not value:
+        raise RuntimeError("JWT_SECRET must be set")
+    if len(value) < 32:
+        raise RuntimeError("JWT_SECRET must contain at least 32 characters")
+    return value
 
 
 @dataclass(frozen=True)
@@ -9,7 +18,7 @@ class Settings:
     database_url: str = os.getenv(
         "DATABASE_URL", "postgresql+psycopg://pdfsentry:change-me@postgres:5432/pdfsentry"
     )
-    jwt_secret: str = os.getenv("JWT_SECRET", "development-only-secret-change-me-32-chars")
+    jwt_secret: str = field(default_factory=_read_jwt_secret)
     jwt_expire_minutes: int = int(os.getenv("JWT_EXPIRE_MINUTES", "30"))
     cors_origins: tuple[str, ...] = tuple(
         item.strip()
